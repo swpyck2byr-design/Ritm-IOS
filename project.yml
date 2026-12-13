@@ -1,0 +1,24 @@
+name: Ritm
+options:
+  bundleIdPrefix: com.ritm
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Ritm:
+    type: application
+    platform: iOS
+    sources:
+      - path: .
+        excludes:
+          - "*.md"
+          - "*.yml"
+          - ".github/**"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ritm.app
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "Приложению нужен доступ к данным здоровья для анализа тренировок и восстановления."
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
