@@ -1,0 +1,257 @@
+name: Build Sport IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+
+      - name: Prepare AppIcon asset catalog
+        run: |
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          if [ -f "appicon.jpg" ]; then
+            sips -s format png -z 1024 1024 "appicon.jpg" --out Assets.xcassets/AppIcon.appiconset/icon.png
+          else
+            echo "Warning: appicon.jpg not found, generating placeholder icon"
+            python3 - << 'PYEOF'
+          import zlib, struct
+          w, h = 1024, 1024
+          raw = b"".join(b"\x00" + b"\x0f\x14\x1e" * w for _ in range(h))
+          def chunk(tag, data):
+              return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+          open("Assets.xcassets/AppIcon.appiconset/icon.png", "wb").write(png)
+          PYEOF
+          fi
+
+          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [
+              {
+                "filename" : "icon.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          EOF
+
+      - name: Create Info.plist and Widget Info.plist
+        run: |
+          cat << 'EOF' > Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>ru</string>
+            <key>CFBundleDisplayName</key>
+            <string>Sport</string>
+            <key>CFBundleExecutable</key>
+            <string>$(EXECUTABLE_NAME)</string>
+            <key>CFBundleIdentifier</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>Sport</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>LSRequiresIPhoneOS</key>
+            <true/>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key>
+                <string>com.melont1s.sport.deeplink</string>
+                <key>CFBundleURLSchemes</key>
+                <array>
+                  <string>sportritm</string>
+                </array>
+              </dict>
+            </array>
+            <key>UIApplicationSceneManifest</key>
+            <dict>
+              <key>UIApplicationSupportsMultipleScenes</key>
+              <false/>
+            </dict>
+            <key>UILaunchScreen</key>
+            <dict/>
+            <key>NSHealthShareUsageDescription</key>
+            <string>Приложению Sport нужен доступ к данным здоровья для анализа тренировок и восстановления.</string>
+            <key>NSHealthUpdateUsageDescription</key>
+            <string>Приложению Sport нужен доступ для записи данных тренировок.</string>
+            <key>NSPhotoLibraryUsageDescription</key>
+            <string>Приложению Sport нужен доступ к фото для AI-анализа блюд и подсчёта КБЖУ.</string>
+          </dict>
+          </plist>
+          EOF
+
+          cat << 'EOF' > SportWidget-Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>ru</string>
+            <key>CFBundleDisplayName</key>
+            <string>Sport Виджеты</string>
+            <key>CFBundleExecutable</key>
+            <string>$(EXECUTABLE_NAME)</string>
+            <key>CFBundleIdentifier</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>SportWidget</string>
+            <key>CFBundlePackageType</key>
+            <string>XPC!</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>NSExtension</key>
+            <dict>
+              <key>NSExtensionPointIdentifier</key>
+              <string>com.apple.widgetkit-extension</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app and widget extension
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Sport.xcodeproj \
+            -scheme Sport \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build 2>&1 | tee xcodebuild.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          echo "=== ERRORS ==="
+          grep -E "error:|fatal error:|Command PhaseScriptExecution failed" xcodebuild.log || true
+          exit $EXIT_CODE
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+
+          if ! command -v ldid >/dev/null 2>&1; then
+            rm -rf ldid ldid_tmp
+            mkdir -p ldid_tmp/out
+
+            ASSET_URL=""
+            for repo in "ProcursusTeam/ldid" "xerub/ldid"; do
+              rm -f ldid_tmp/release.json
+              if curl -fsSL -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${repo}/releases/latest" \
+                -o ldid_tmp/release.json && [ -s ldid_tmp/release.json ]; then
+                ASSET_URL=$(python3 - << 'PYEOF'
+          import json
+          try:
+              with open("ldid_tmp/release.json", "r", encoding="utf-8", errors="ignore") as f:
+                  data = json.load(f)
+              for a in data.get("assets", []):
+                  name = (a.get("name") or "").lower()
+                  url = a.get("browser_download_url") or ""
+                  if url and any(k in name for k in ("darwin", "macos", "macosx")) and any(k in name for k in ("x86_64", "amd64", "universal")):
+                      print(url)
+                      break
+          except Exception:
+              pass
+          PYEOF
+                )
+              fi
+              if [ -n "$ASSET_URL" ]; then
+                break
+              fi
+            done
+
+            if [ -n "$ASSET_URL" ]; then
+              curl -fsSL "$ASSET_URL" -o "ldid_tmp/asset" || true
+              if [ -s "ldid_tmp/asset" ]; then
+                if file -b "ldid_tmp/asset" | grep -qiE "zip"; then
+                  unzip -q "ldid_tmp/asset" -d ldid_tmp/out || true
+                  BIN_PATH=$(find ldid_tmp/out -type f -name "ldid*" | head -n 1 || true)
+                elif file -b "ldid_tmp/asset" | grep -qiE "gzip|tar|bzip2|xz"; then
+                  tar -xf "ldid_tmp/asset" -C ldid_tmp/out 2>/dev/null || true
+                  BIN_PATH=$(find ldid_tmp/out -type f -name "ldid*" | head -n 1 || true)
+                else
+                  BIN_PATH="ldid_tmp/asset"
+                fi
+
+                if [ -n "${BIN_PATH:-}" ] && [ -f "$BIN_PATH" ] && file -b "$BIN_PATH" | grep -qE "Mach-O|universal binary"; then
+                  chmod +x "$BIN_PATH"
+                  sudo mv "$BIN_PATH" /usr/local/bin/ldid
+                fi
+              fi
+            fi
+
+            rm -rf ldid_tmp
+
+            if ! command -v ldid >/dev/null 2>&1; then
+              echo "ERROR: Could not fetch/verify a macOS x86_64/universal ldid binary from GitHub releases."
+              exit 1
+            fi
+          fi
+
+          APP_PATH="build/Build/Products/Release-iphoneos/Sport.app"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Sport.app not found!"
+            exit 1
+          fi
+
+          if [ -f "Sport.entitlements" ]; then
+            ldid -SSport.entitlements "$APP_PATH/Sport"
+          fi
+
+          if [ -d "$APP_PATH/PlugIns/SportWidget.appex" ]; then
+            if [ -f "SportWidget.entitlements" ]; then
+              ldid -SSportWidget.entitlements "$APP_PATH/PlugIns/SportWidget.appex/SportWidget"
+            fi
+          fi
+
+          rm -rf Payload Sport.ipa
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -r Sport.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sport-IPA
+          path: Sport.ipa
